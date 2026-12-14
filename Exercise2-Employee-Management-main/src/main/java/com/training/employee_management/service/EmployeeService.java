@@ -4,6 +4,8 @@ package com.training.employee_management.service;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 
 import com.training.employee_management.model.Employee;
@@ -11,18 +13,24 @@ import com.training.employee_management.dto.EmployeeRequest;
 import com.training.employee_management.dto.EmployeeResponse;
 import com.training.employee_management.exception.ResourceNotFoundException;
 import com.training.employee_management.exception.DuplicateEmployeeException;
+import com.training.employee_management.repository.EmployeeRepository;
 
 @Service
 public class EmployeeService {
 
-    private final List<Employee> employees = new ArrayList<>();
-    private int nextEmployeeId = 1;
+    private final EmployeeRepository employees;
+    private final MongoCounterService counterService;
+
+    public EmployeeService(EmployeeRepository employees, MongoCounterService counterService) {
+        this.employees = employees;
+        this.counterService = counterService;
+    }
 
     // Get all employees
     public List<EmployeeResponse> getAllEmployees() {
         List<EmployeeResponse> responses = new ArrayList<>();
 
-        for (Employee employee : employees) {
+        for (Employee employee : employees.findAll(Sort.by(Sort.Direction.ASC, "employeeId"))) {
             responses.add(convertToResponse(employee));
         }
 
@@ -38,22 +46,20 @@ public class EmployeeService {
     // Add employee
     public EmployeeResponse addEmployee(EmployeeRequest request) {
 
-        for (Employee employee : employees) {
-            if (employee.getEmail().equalsIgnoreCase(request.getEmail())) {
-                throw new DuplicateEmployeeException(
-                    "Employee with this email already exists"
-                );
-            }
+        if (employees.findByEmailIgnoreCase(request.getEmail()).isPresent()) {
+            throw new DuplicateEmployeeException("Employee with this email already exists");
         }
 
         Employee employee = new Employee();
 
-        employee.setEmployeeId(nextEmployeeId++);
+        employee.setEmployeeId(counterService.nextId("employees"));
         copyRequestToEmployee(request, employee);
 
-        employees.add(employee);
-
-        return convertToResponse(employee);
+        try {
+            return convertToResponse(employees.save(employee));
+        } catch (DuplicateKeyException ex) {
+            throw new DuplicateEmployeeException("Employee with this email already exists");
+        }
     }
 
     // Update employee
@@ -61,30 +67,34 @@ public class EmployeeService {
             Integer id, EmployeeRequest request) {
 
         Employee employee = findEmployee(id);
+        boolean emailUsedByAnotherEmployee = employees.findByEmailIgnoreCase(request.getEmail())
+                .filter(existing -> !existing.getEmployeeId().equals(id))
+                .isPresent();
+        if (emailUsedByAnotherEmployee) {
+            throw new DuplicateEmployeeException("Employee with this email already exists");
+        }
 
         copyRequestToEmployee(request, employee);
 
-        return convertToResponse(employee);
+        try {
+            return convertToResponse(employees.save(employee));
+        } catch (DuplicateKeyException ex) {
+            throw new DuplicateEmployeeException("Employee with this email already exists");
+        }
     }
 
     // Delete employee
     public void deleteEmployee(Integer id) {
         Employee employee = findEmployee(id);
-        employees.remove(employee);
+        employees.delete(employee);
     }
 
     // Find employee
     private Employee findEmployee(Integer id) {
 
-        for (Employee employee : employees) {
-            if (employee.getEmployeeId().equals(id)) {
-                return employee;
-            }
-        }
-
-        throw new ResourceNotFoundException(
-            "Employee not found with ID: " + id
-        );
+        return employees.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Employee not found with ID: " + id));
     }
 
     // Copy request data into Employee

@@ -1,0 +1,13 @@
+# Local environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Maven build output across all exercises
+**/target/
+
+# Common IDE and operating-system files
+.idea/
+.vscode/
+*.iml
+.DS_Store
